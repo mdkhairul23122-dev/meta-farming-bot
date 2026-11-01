@@ -123,12 +123,12 @@ export async function runProofCycle(telegram, requestedCount = null) {
       }
     }
 
-    isCycleRunning = false;
     return { success: true, count: postedCount };
   } catch (err) {
     console.error('❌ Error during runProofCycle:', err);
-    isCycleRunning = false;
     return { success: false, error: err.message };
+  } finally {
+    isCycleRunning = false;
   }
 }
 

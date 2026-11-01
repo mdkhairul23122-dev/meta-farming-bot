@@ -125,8 +125,8 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
   const provider = await getWorkingProvider();
   const currentBlock = await provider.getBlockNumber();
 
-  // Scan last 8 blocks to have a rich pool of confirmed retail transactions
-  const fromBlock = currentBlock - 7;
+  // Scan last 15 blocks (~45 seconds) to have a rich pool of confirmed retail transactions
+  const fromBlock = currentBlock - 14;
   const toBlock = currentBlock;
 
   let logs = [];
