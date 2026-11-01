@@ -90,29 +90,35 @@ export function formatDateTime(timestampSec) {
 }
 
 /**
- * Get resilient provider
+ * Reliable BSC RPC Endpoints that support USDT eth_getLogs
+ */
+const BSC_RPC_URLS = [
+  'https://bsc-rpc.publicnode.com',
+  'https://binance.drpc.org',
+  'https://1rpc.io/bnb'
+];
+
+function withTimeout(promise, ms = 6000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('RPC Request Timeout')), ms))
+  ]);
+}
+
+/**
+ * Get resilient provider with staticNetwork to prevent ethers detection loops
  */
 async function getWorkingProvider() {
-  const urls = [
-    'https://bsc-rpc.publicnode.com',
-    'https://binance.llamarpc.com',
-    'https://bsc-dataseed.binance.org/',
-    'https://1rpc.io/bnb'
-  ];
-
-  for (const url of urls) {
+  for (const url of BSC_RPC_URLS) {
     try {
-      const p = new ethers.JsonRpcProvider(url);
-      await Promise.race([
-        p.getBlockNumber(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 3000))
-      ]);
+      const p = new ethers.JsonRpcProvider(url, 56, { staticNetwork: true });
+      await withTimeout(p.getBlockNumber(), 3000);
       return p;
     } catch (e) {
-      // try next
+      // try next working endpoint
     }
   }
-  return new ethers.JsonRpcProvider(urls[0]);
+  return new ethers.JsonRpcProvider(BSC_RPC_URLS[0], 56, { staticNetwork: true });
 }
 
 /**
@@ -122,33 +128,51 @@ async function getWorkingProvider() {
  * @param {number} maxUsdt Maximum payout amount
  */
 export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt = 1.0) {
-  const provider = await getWorkingProvider();
-  const currentBlock = await provider.getBlockNumber();
+  let provider = await getWorkingProvider();
+  let currentBlock;
 
-  // Scan last 15 blocks (~45 seconds) to have a rich pool of confirmed retail transactions
-  const fromBlock = currentBlock - 14;
+  try {
+    currentBlock = await withTimeout(provider.getBlockNumber(), 5000);
+  } catch (err) {
+    provider = new ethers.JsonRpcProvider(BSC_RPC_URLS[1], 56, { staticNetwork: true });
+    currentBlock = await withTimeout(provider.getBlockNumber(), 5000);
+  }
+
+  // Scan last 4 blocks (~12 seconds) which safely contains 200-400 USDT transfers
+  const fromBlock = currentBlock - 3;
   const toBlock = currentBlock;
 
   let logs = [];
   try {
-    logs = await provider.getLogs({
+    logs = await withTimeout(provider.getLogs({
       address: USDT_CONTRACT_ADDRESS,
       topics: [TRANSFER_TOPIC],
       fromBlock,
       toBlock
-    });
+    }), 6000);
   } catch (err) {
-    console.error('getLogs error on first provider, trying fallback block-by-block:', err.message);
+    console.error('getLogs error on first provider, trying fallback endpoint:', err.message);
     try {
-      logs = await provider.getLogs({
+      const fallbackProvider = new ethers.JsonRpcProvider(BSC_RPC_URLS[1], 56, { staticNetwork: true });
+      logs = await withTimeout(fallbackProvider.getLogs({
         address: USDT_CONTRACT_ADDRESS,
         topics: [TRANSFER_TOPIC],
-        fromBlock: currentBlock - 2,
-        toBlock: currentBlock
-      });
+        fromBlock,
+        toBlock
+      }), 6000);
     } catch (e2) {
-      console.error('Fallback getLogs also failed:', e2.message);
-      return [];
+      try {
+        const fallbackProvider2 = new ethers.JsonRpcProvider(BSC_RPC_URLS[2], 56, { staticNetwork: true });
+        logs = await withTimeout(fallbackProvider2.getLogs({
+          address: USDT_CONTRACT_ADDRESS,
+          topics: [TRANSFER_TOPIC],
+          fromBlock,
+          toBlock
+        }), 6000);
+      } catch (e3) {
+        console.error('All getLogs fallbacks failed:', e3.message);
+        return [];
+      }
     }
   }
 
