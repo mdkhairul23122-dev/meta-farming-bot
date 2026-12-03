@@ -66,14 +66,18 @@ export function setFund(newFund) {
 }
 
 /**
- * Format amount string consistently across caption and proof image
+ * Format amount string consistently across caption and proof image without altering on-chain digits
  */
 export function formatProofAmount(amount) {
-  if (typeof amount === 'number') {
-    return amount.toFixed(4);
+  if (typeof amount === 'string') {
+    const cleaned = amount.trim();
+    if (/^\d+(\.\d+)?$/.test(cleaned)) {
+      return cleaned.includes('.') ? cleaned.replace(/\.?0+$/, '') : cleaned;
+    }
   }
-  const parsed = parseFloat(amount);
-  return !isNaN(parsed) ? parsed.toFixed(4) : String(amount);
+  const num = typeof amount === 'number' ? amount : parseFloat(amount);
+  if (isNaN(num)) return String(amount);
+  return parseFloat(num.toFixed(6)).toString();
 }
 
 /**

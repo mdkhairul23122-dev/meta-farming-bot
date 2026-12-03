@@ -121,9 +121,64 @@ async function getWorkingProvider() {
   return new ethers.JsonRpcProvider(BSC_RPC_URLS[0], 56, { staticNetwork: true });
 }
 
+function formatExactUsdt(rawVal) {
+  const str = ethers.formatUnits(rawVal, 18);
+  return str.includes('.') ? str.replace(/\.?0+$/, '') : str;
+}
+
+async function fetchLogsWindow(provider, fromBlock, toBlock) {
+  try {
+    return await withTimeout(provider.getLogs({
+      address: USDT_CONTRACT_ADDRESS,
+      topics: [TRANSFER_TOPIC],
+      fromBlock,
+      toBlock
+    }), 6000);
+  } catch (err) {
+    console.error('getLogs error on first provider, trying fallback endpoint:', err.message);
+    for (let idx = 1; idx < BSC_RPC_URLS.length; idx++) {
+      try {
+        const fallbackProvider = new ethers.JsonRpcProvider(BSC_RPC_URLS[idx], 56, { staticNetwork: true });
+        return await withTimeout(fallbackProvider.getLogs({
+          address: USDT_CONTRACT_ADDRESS,
+          topics: [TRANSFER_TOPIC],
+          fromBlock,
+          toBlock
+        }), 6000);
+      } catch (e) {
+        // try next
+      }
+    }
+    throw err;
+  }
+}
+
 /**
- * Analyze BSC blockchain and fetch real confirmed USDT payouts
- * @param {number} count Number of payouts to return (e.g. 3 or 4)
+ * Verify that a candidate log is a clean, direct BEP-20 USDT transfer() call
+ * where BscScan From, To, and Amount match 100% with the Transfer event.
+ */
+async function verifyDirectTransfer(provider, item) {
+  try {
+    const [tx, receipt] = await Promise.all([
+      withTimeout(provider.getTransaction(item.txHash), 5000),
+      withTimeout(provider.getTransactionReceipt(item.txHash), 5000)
+    ]);
+
+    if (!tx || !receipt || receipt.status !== 1) return false;
+    if (!tx.to || tx.to.toLowerCase() !== USDT_CONTRACT_ADDRESS.toLowerCase()) return false;
+    if (!tx.data || !tx.data.toLowerCase().startsWith('0xa9059cbb')) return false;
+    if (receipt.logs.length !== 1) return false;
+    if (tx.from.toLowerCase() !== item.fromAddr.toLowerCase()) return false;
+
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * Analyze BSC blockchain and fetch real confirmed direct USDT payouts
+ * @param {number} count Number of payouts to return
  * @param {number} minUsdt Minimum payout amount
  * @param {number} maxUsdt Maximum payout amount
  */
@@ -138,117 +193,107 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
     currentBlock = await withTimeout(provider.getBlockNumber(), 5000);
   }
 
-  // Scan last 4 blocks (~12 seconds) which safely contains 200-400 USDT transfers
-  const fromBlock = currentBlock - 3;
-  const toBlock = currentBlock;
+  // Scan up to two 10-block windows (~60s total) if needed to find clean direct transfers
+  const windows = [
+    [currentBlock - 9, currentBlock],
+    [currentBlock - 19, currentBlock - 10]
+  ];
 
-  let logs = [];
-  try {
-    logs = await withTimeout(provider.getLogs({
-      address: USDT_CONTRACT_ADDRESS,
-      topics: [TRANSFER_TOPIC],
-      fromBlock,
-      toBlock
-    }), 6000);
-  } catch (err) {
-    console.error('getLogs error on first provider, trying fallback endpoint:', err.message);
+  const verifiedResults = [];
+  const nowTs = Math.floor(Date.now() / 1000);
+
+  for (const [fromBlock, toBlock] of windows) {
+    if (verifiedResults.length >= count) break;
+
+    let logs = [];
     try {
-      const fallbackProvider = new ethers.JsonRpcProvider(BSC_RPC_URLS[1], 56, { staticNetwork: true });
-      logs = await withTimeout(fallbackProvider.getLogs({
-        address: USDT_CONTRACT_ADDRESS,
-        topics: [TRANSFER_TOPIC],
-        fromBlock,
-        toBlock
-      }), 6000);
-    } catch (e2) {
-      try {
-        const fallbackProvider2 = new ethers.JsonRpcProvider(BSC_RPC_URLS[2], 56, { staticNetwork: true });
-        logs = await withTimeout(fallbackProvider2.getLogs({
-          address: USDT_CONTRACT_ADDRESS,
-          topics: [TRANSFER_TOPIC],
-          fromBlock,
-          toBlock
-        }), 6000);
-      } catch (e3) {
-        console.error('All getLogs fallbacks failed:', e3.message);
-        return [];
-      }
-    }
-  }
-
-  const preferredCandidates = []; // 0.1$ to 0.5$ (High Priority)
-  const secondaryCandidates = []; // 0.5$ to 1.0$ (Secondary if needed)
-
-  for (const log of logs) {
-    const txHash = log.transactionHash;
-
-    // Skip if already posted previously
-    if (postedTxsSet.has(txHash.toLowerCase())) {
+      logs = await fetchLogsWindow(provider, fromBlock, toBlock);
+    } catch (err) {
+      console.error('All getLogs fallbacks failed:', err.message);
       continue;
     }
 
-    try {
-      const parsed = iface.parseLog(log);
-      const rawVal = parsed.args[2];
-      const numAmount = parseFloat(ethers.formatUnits(rawVal, 18));
+    // Count Transfer logs per txHash so multi-log swap transactions are skipped immediately
+    const txLogCounts = new Map();
+    for (const log of logs) {
+      const h = log.transactionHash.toLowerCase();
+      txLogCounts.set(h, (txLogCounts.get(h) || 0) + 1);
+    }
 
-      // Strict enforcement: Never < minUsdt (0.1) and never > maxUsdt (1.0)
-      if (numAmount >= minUsdt && numAmount <= maxUsdt) {
-        const item = {
-          log,
-          numAmount,
-          txHash,
-          fromAddr: parsed.args[0],
-          toAddr: parsed.args[1]
-        };
+    const cleanDecimalCandidates = []; // <= 4 decimal places (clean payout amounts)
+    const otherCandidates = [];        // > 4 decimal places fallback
 
-        // Prioritize 0.1$ to 0.5$
-        if (numAmount <= 0.5) {
-          preferredCandidates.push(item);
-        } else {
-          secondaryCandidates.push(item);
+    for (const log of logs) {
+      const txHash = log.transactionHash;
+      const lowerHash = txHash.toLowerCase();
+
+      if (postedTxsSet.has(lowerHash)) continue;
+      if ((txLogCounts.get(lowerHash) || 0) !== 1) continue;
+
+      try {
+        const parsed = iface.parseLog(log);
+        const rawVal = parsed.args[2];
+        const exactAmount = formatExactUsdt(rawVal);
+        const numAmount = parseFloat(exactAmount);
+
+        if (numAmount >= minUsdt && numAmount <= maxUsdt) {
+          const decPart = exactAmount.includes('.') ? exactAmount.split('.')[1] : '';
+          const item = {
+            log,
+            numAmount,
+            exactAmount,
+            txHash,
+            fromAddr: parsed.args[0],
+            toAddr: parsed.args[1]
+          };
+
+          if (decPart.length <= 4) {
+            cleanDecimalCandidates.push(item);
+          } else if (decPart.length <= 6) {
+            otherCandidates.push(item);
+          }
         }
+      } catch (err) {
+        // Ignore individual parse errors
       }
-    } catch (err) {
-      // Ignore individual parse errors
+    }
+
+    // Shuffle both pools for natural randomness, prioritizing clean decimal amounts
+    cleanDecimalCandidates.sort(() => 0.5 - Math.random());
+    otherCandidates.sort(() => 0.5 - Math.random());
+    const pool = [...cleanDecimalCandidates, ...otherCandidates];
+
+    // Verify candidates in small batches against full tx & receipt
+    for (let i = 0; i < pool.length && verifiedResults.length < count; i += 4) {
+      const batch = pool.slice(i, i + 4);
+      const checks = await Promise.all(batch.map(item => verifyDirectTransfer(provider, item)));
+
+      for (let j = 0; j < batch.length && verifiedResults.length < count; j++) {
+        if (!checks[j]) continue;
+        const item = batch[j];
+        const dateStr = formatReceiptDate(nowTs);
+
+        verifiedResults.push({
+          txHash: item.txHash,
+          from: item.fromAddr,
+          to: item.toAddr,
+          maskedFrom: maskWalletAddress(item.fromAddr),
+          maskedTo: maskWalletAddress(item.toAddr),
+          amount: item.exactAmount,
+          token: 'USDT',
+          maskedUsername: generateRealisticMaskedUsername(),
+          dateStr,
+          timestamp: nowTs
+        });
+
+        postedTxsSet.add(item.txHash.toLowerCase());
+      }
     }
   }
 
-  // Shuffle both sets for natural randomness
-  preferredCandidates.sort(() => 0.5 - Math.random());
-  secondaryCandidates.sort(() => 0.5 - Math.random());
-
-  // Prioritize 0.1$ - 0.5$ first, fill remaining slots with up to 1.0$
-  const candidatePool = [...preferredCandidates, ...secondaryCandidates];
-  const selected = candidatePool.slice(0, count);
-
-  const results = [];
-  const nowTs = Math.floor(Date.now() / 1000);
-
-  for (const item of selected) {
-    const formattedAmount = item.numAmount.toFixed(4);
-    const dateStr = formatReceiptDate(nowTs);
-
-    results.push({
-      txHash: item.txHash,
-      from: item.fromAddr,
-      to: item.toAddr,
-      maskedFrom: maskWalletAddress(item.fromAddr),
-      maskedTo: maskWalletAddress(item.toAddr),
-      amount: formattedAmount,
-      token: 'USDT',
-      maskedUsername: generateRealisticMaskedUsername(),
-      dateStr,
-      timestamp: nowTs
-    });
-
-    // Mark as posted
-    postedTxsSet.add(item.txHash.toLowerCase());
-  }
-
-  if (results.length > 0) {
+  if (verifiedResults.length > 0) {
     savePostedTxs();
   }
 
-  return results;
+  return verifiedResults;
 }
