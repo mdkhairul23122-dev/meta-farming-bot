@@ -7,13 +7,13 @@ export const config = {
     .split(',')
     .map(id => id.trim())
     .filter(Boolean),
-  channelUsername: process.env.CHANNEL_USERNAME || '@Meta_Farming_Payment_Proof',
-  channelLink: process.env.CHANNEL_LINK || 'https://t.me/Meta_Farming_Payment_Proof',
-  projectLink: process.env.PROJECT_LINK || 'https://t.me/Meta_Farming_Payment_Proof',
+  channelUsername: process.env.CHANNEL_USERNAME || '@ZORQAN_PAYOUT',
+  channelLink: process.env.CHANNEL_LINK || 'https://t.me/ZORQAN_PAYOUT',
+  projectLink: process.env.PROJECT_LINK || 'https://t.me/ZORQAN_PAYOUT',
   botUsername: process.env.BOT_USERNAME || 'meta_farming_pement_bot',
-  projectBotUsername: process.env.PROJECT_BOT_USERNAME || 'Meta_Farming_bot',
-  officialBotLink: process.env.OFFICIAL_BOT_LINK || (process.env.PROJECT_BOT_USERNAME ? `https://t.me/${process.env.PROJECT_BOT_USERNAME.replace('@', '')}` : 'https://t.me/Meta_Farming_bot'),
-  bscRpcUrls: (process.env.BSC_RPC_URLS || 'https://bsc-dataseed.binance.org/,https://binance.llamarpc.com,https://bsc-rpc.publicnode.com')
+  projectBotUsername: process.env.PROJECT_BOT_USERNAME || 'zorqanbot',
+  officialBotLink: process.env.OFFICIAL_BOT_LINK || (process.env.PROJECT_BOT_USERNAME ? `https://t.me/${process.env.PROJECT_BOT_USERNAME.replace('@', '')}` : 'https://t.me/zorqanbot'),
+  bscRpcUrls: (process.env.BSC_RPC_URLS || 'https://bsc-rpc.publicnode.com,https://binance.drpc.org,https://1rpc.io/bnb')
     .split(',')
     .map(url => url.trim())
     .filter(Boolean),

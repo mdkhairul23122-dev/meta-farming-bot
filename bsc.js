@@ -17,7 +17,7 @@ const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a116
 async function getProvider() {
   for (const url of config.bscRpcUrls) {
     try {
-      const provider = new ethers.JsonRpcProvider(url);
+      const provider = new ethers.JsonRpcProvider(url, 56, { staticNetwork: true });
       // Quick check with 3s timeout
       await Promise.race([
         provider.getBlockNumber(),
@@ -29,7 +29,7 @@ async function getProvider() {
     }
   }
   // Fallback to first
-  return new ethers.JsonRpcProvider(config.bscRpcUrls[0]);
+  return new ethers.JsonRpcProvider(config.bscRpcUrls[0], 56, { staticNetwork: true });
 }
 
 /**

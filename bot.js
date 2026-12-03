@@ -6,12 +6,14 @@ import { config, isAdmin } from './config.js';
 import { getBscTransactionDetails, formatTxDate } from './bsc.js';
 import { 
   formatChannelProofPost, 
+  formatProofAmount,
   getChannelProofButtons,
   getAdminPreviewButtons,
   getCurrentFund,
   deductFund,
   setFund
 } from './formatter.js';
+import { generateProofImage, getFormattedDateTime } from './imageGenerator.js';
 import { 
   startAutoPilot, 
   stopAutoPilot, 
@@ -493,7 +495,7 @@ export function createBot() {
         `👀 <b>CHANNEL POST PREVIEW</b>\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `${previewText}\n\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `🔘 <i>Buttons attached: [Official Bot] [Bsc Transaction]</i>\n\n` +
+        `🔘 <i>Buttons attached: [🤖 Official Bot] [🔍 Bsc Transaction]</i>\n\n` +
         `📢 <i>Ready to post to ${config.channelUsername}?</i>`,
         getAdminPreviewButtons()
       );
@@ -550,14 +552,24 @@ export function createBot() {
     try {
       const remainingFund = deductFund(proofData.amount);
       proofData.allFund = remainingFund;
+      const amountStr = formatProofAmount(proofData.amount);
       const messageText = formatChannelProofPost(proofData);
-      await ctx.telegram.sendMessage(config.channelUsername, messageText, {
-        parse_mode: 'HTML',
-        reply_markup: getChannelProofButtons(proofData.txHash),
-        link_preview_options: {
-          is_disabled: true
-        }
+      const { dateStr, timeStr } = getFormattedDateTime();
+      const photoBuffer = await generateProofImage({
+        amount: amountStr,
+        dateStr,
+        timeStr
       });
+
+      await ctx.telegram.sendPhoto(
+        config.channelUsername,
+        { source: photoBuffer, filename: 'payout_proof.jpg' },
+        {
+          caption: messageText,
+          parse_mode: 'HTML',
+          reply_markup: getChannelProofButtons(proofData.txHash)
+        }
+      );
 
       sessions.delete(ctx.from.id);
       await ctx.editMessageText('✅ <b>Proof successfully posted to channel!</b>', { parse_mode: 'HTML' });

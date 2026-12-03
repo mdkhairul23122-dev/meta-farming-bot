@@ -3,7 +3,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { config } from './config.js';
 import { fetchRealBscUsdtPayouts, formatDateTime, maskWalletAddress, generateRealisticMaskedUsername } from './analyzer.js';
-import { formatChannelProofPost, getChannelProofButtons, deductFund } from './formatter.js';
+import { formatChannelProofPost, formatProofAmount, getChannelProofButtons, deductFund } from './formatter.js';
+import { generateProofImage, getFormattedDateTime } from './imageGenerator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,20 +97,30 @@ export async function runProofCycle(telegram, requestedCount = null) {
       const payout = realPayouts[i];
       const remainingFund = deductFund(payout.amount);
       payout.allFund = remainingFund;
+      const amountStr = formatProofAmount(payout.amount);
       const messageText = formatChannelProofPost(payout);
 
       try {
-        await telegram.sendMessage(config.channelUsername, messageText, {
-          parse_mode: 'HTML',
-          reply_markup: getChannelProofButtons(payout.txHash),
-          link_preview_options: {
-            is_disabled: true
-          }
+        const { dateStr, timeStr } = getFormattedDateTime();
+        const photoBuffer = await generateProofImage({
+          amount: amountStr,
+          dateStr,
+          timeStr
         });
+
+        await telegram.sendPhoto(
+          config.channelUsername,
+          { source: photoBuffer, filename: 'payout_proof.jpg' },
+          {
+            caption: messageText,
+            parse_mode: 'HTML',
+            reply_markup: getChannelProofButtons(payout.txHash)
+          }
+        );
 
         postedCount++;
         recordStats(payout.amount, 'USDT');
-        console.log(`📢 [${i + 1}/${realPayouts.length}] Posted proof: ${payout.amount} USDT (Tx: ${payout.txHash.slice(0, 10)}...)`);
+        console.log(`📢 [${i + 1}/${realPayouts.length}] Posted photo proof: ${amountStr} USDT (Tx: ${payout.txHash.slice(0, 10)}...)`);
 
         // Wait 25 seconds between posts for even spacing (2 posts per minute)
         if (i < realPayouts.length - 1) {

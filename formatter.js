@@ -66,50 +66,49 @@ export function setFund(newFund) {
 }
 
 /**
- * Format channel payment proof EXACTLY matching the user's requested DollarNest design
+ * Format amount string consistently across caption and proof image
  */
-export function formatChannelProofPost(data) {
-  const amountStr = typeof data.amount === 'number' 
-    ? data.amount.toFixed(4) 
-    : (parseFloat(data.amount) ? parseFloat(data.amount).toFixed(4) : data.amount);
-
-  const fundNum = data.allFund !== undefined 
-    ? (typeof data.allFund === 'number' ? data.allFund : parseFloat(data.allFund))
-    : getCurrentFund();
-  const allFundStr = (fundNum && !isNaN(fundNum)) ? fundNum.toFixed(4) : '956.4794';
-
-  const username = data.maskedUsername || '@sk***10';
-  const fromAddr = data.maskedFrom || '0xf0f6...e3c4';
-  const toAddr = data.maskedTo || '0x6f4f...9383';
-
-  return `💎 META FARMING
-━━━━━━━━━━━━━━━━━━━━━━
-✦ PAYMENT RECEIPT✦ 
-👤 Username: ${username}
-📤 Transaction Details
-💵 Amount: ${amountStr} USDT
-📥 From: ${fromAddr}
-📤 Send To: ${toAddr}
-🌐 Network: Binance Smart Chain (BEP-20)
-━━━━━━━━━━━━━━━━━━━━━━
-✅ Status: Funds Available `;
+export function formatProofAmount(amount) {
+  if (typeof amount === 'number') {
+    return amount.toFixed(4);
+  }
+  const parsed = parseFloat(amount);
+  return !isNaN(parsed) ? parsed.toFixed(4) : String(amount);
 }
 
 /**
- * 2 Link Buttons at bottom of channel post:
- * 1. Official Bot
- * 2. Bsc Transaction (BscScan URL)
+ * Format channel payment proof caption matching the ZORQAN layout
+ */
+export function formatChannelProofPost(data) {
+  const amountStr = formatProofAmount(data.amount);
+  const username = data.maskedUsername || '@gs**j';
+  const fromAddr = data.maskedFrom || '0x5986...56be';
+  const toAddr = data.maskedTo || '0x8bc0...b689';
+
+  return `💰 Вывод успешно выполнен: +${amountStr} USDT
+👤 Аккаунт: ${username}
+
+📥 From: ${fromAddr}
+📤 Send To: ${toAddr}
+
+✅ Ваш платёж успешно обработан.`;
+}
+
+/**
+ * 2 Link Buttons at bottom of channel post with emojis:
+ * 1. 🤖 Official Bot (@zorqanbot)
+ * 2. 🔍 Bsc Transaction (BscScan URL)
  */
 export function getChannelProofButtons(txHash) {
   const officialBotUrl = config.officialBotLink 
-    || (config.projectBotUsername ? `https://t.me/${config.projectBotUsername.replace('@', '')}` : 'https://t.me/Meta_Farming_bot');
+    || (config.projectBotUsername ? `https://t.me/${config.projectBotUsername.replace('@', '')}` : 'https://t.me/zorqanbot');
   const bscScanUrl = `https://bscscan.com/tx/${txHash}`;
 
   return {
     inline_keyboard: [
       [
-        { text: 'Official Bot', url: officialBotUrl },
-        { text: 'Bsc Transaction', url: bscScanUrl }
+        { text: '🤖 Official Bot', url: officialBotUrl },
+        { text: '🔍 Bsc Transaction', url: bscScanUrl }
       ]
     ]
   };
