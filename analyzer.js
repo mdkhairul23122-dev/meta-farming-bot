@@ -182,7 +182,7 @@ async function verifyDirectTransfer(provider, item) {
  * @param {number} minUsdt Minimum payout amount
  * @param {number} maxUsdt Maximum payout amount
  */
-export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt = 1.0) {
+export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt = 10.0) {
   let provider = await getWorkingProvider();
   let currentBlock;
 
@@ -220,11 +220,8 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
       txLogCounts.set(h, (txLogCounts.get(h) || 0) + 1);
     }
 
-    // Prioritize amounts closest to 0.1 USDT first, while allowing up to maxUsdt (1.0)
-    const tier1 = []; // 0.10 - 0.25 USDT (Highest priority - around 0.1)
-    const tier2 = []; // 0.25 - 0.50 USDT
-    const tier3 = []; // 0.50 - 1.00 USDT
-    const otherCandidates = []; // > 4 decimal places fallback
+    const cleanDecimalCandidates = []; // <= 4 decimal places (clean payout amounts across minUsdt..maxUsdt)
+    const otherCandidates = [];        // > 4 decimal places fallback
 
     for (const log of logs) {
       const txHash = log.transactionHash;
@@ -251,13 +248,7 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
           };
 
           if (decPart.length <= 4) {
-            if (numAmount <= 0.25) {
-              tier1.push(item);
-            } else if (numAmount <= 0.50) {
-              tier2.push(item);
-            } else {
-              tier3.push(item);
-            }
+            cleanDecimalCandidates.push(item);
           } else if (decPart.length <= 6) {
             otherCandidates.push(item);
           }
@@ -267,12 +258,10 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
       }
     }
 
-    // Shuffle within each tier for natural randomness, keeping 0.1 - 0.25 USDT first
-    tier1.sort(() => 0.5 - Math.random());
-    tier2.sort(() => 0.5 - Math.random());
-    tier3.sort(() => 0.5 - Math.random());
-    otherCandidates.sort((a, b) => a.numAmount - b.numAmount);
-    const pool = [...tier1, ...tier2, ...tier3, ...otherCandidates];
+    // Shuffle across the full 0.1 - 10.0 USDT range for natural variety
+    cleanDecimalCandidates.sort(() => 0.5 - Math.random());
+    otherCandidates.sort(() => 0.5 - Math.random());
+    const pool = [...cleanDecimalCandidates, ...otherCandidates];
 
     // Verify candidates in small batches against full tx & receipt
     for (let i = 0; i < pool.length && verifiedResults.length < count; i += 4) {
