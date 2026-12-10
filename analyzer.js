@@ -182,7 +182,7 @@ async function verifyDirectTransfer(provider, item) {
  * @param {number} minUsdt Minimum payout amount
  * @param {number} maxUsdt Maximum payout amount
  */
-export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt = 10.0) {
+export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt = 20.0) {
   let provider = await getWorkingProvider();
   let currentBlock;
 
@@ -193,10 +193,11 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
     currentBlock = await withTimeout(provider.getBlockNumber(), 5000);
   }
 
-  // Scan up to two 10-block windows (~60s total) if needed to find clean direct transfers
+  // Scan up to three 10-block windows (~90s total) if needed to find 10-15 clean direct transfers
   const windows = [
     [currentBlock - 9, currentBlock],
-    [currentBlock - 19, currentBlock - 10]
+    [currentBlock - 19, currentBlock - 10],
+    [currentBlock - 29, currentBlock - 20]
   ];
 
   const verifiedResults = [];
@@ -258,14 +259,14 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
       }
     }
 
-    // Shuffle across the full 0.1 - 10.0 USDT range for natural variety
+    // Shuffle across the full 0.1 - 20.0 USDT range for natural variety
     cleanDecimalCandidates.sort(() => 0.5 - Math.random());
     otherCandidates.sort(() => 0.5 - Math.random());
     const pool = [...cleanDecimalCandidates, ...otherCandidates];
 
-    // Verify candidates in small batches against full tx & receipt
-    for (let i = 0; i < pool.length && verifiedResults.length < count; i += 4) {
-      const batch = pool.slice(i, i + 4);
+    // Verify candidates in batches of 6 against full tx & receipt
+    for (let i = 0; i < pool.length && verifiedResults.length < count; i += 6) {
+      const batch = pool.slice(i, i + 6);
       const checks = await Promise.all(batch.map(item => verifyDirectTransfer(provider, item)));
 
       for (let j = 0; j < batch.length && verifiedResults.length < count; j++) {

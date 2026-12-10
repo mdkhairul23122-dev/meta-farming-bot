@@ -14,10 +14,12 @@ const STATS_FILE = path.join(__dirname, 'stats.json');
 // Default Autopilot Config
 const defaultConfig = {
   enabled: true,         // Auto-post enabled by default
-  intervalMinutes: 1,    // Post cycle interval in minutes (e.g. 1 min or 2 mins)
-  proofsPerCycle: 2,     // 2 real proofs per minute as requested
+  intervalMinutes: 1,    // Post cycle interval in minutes
+  proofsPerCycle: 12,    // Default target proofs per minute
+  minProofsPerCycle: 10, // Minimum proofs per minute
+  maxProofsPerCycle: 15, // Maximum proofs per minute
   minAmount: 0.1,        // Minimum USDT amount (never below 0.1$)
-  maxAmount: 10.0        // Maximum USDT amount (up to 10.0$)
+  maxAmount: 20.0        // Maximum USDT amount (up to 20.0$)
 };
 
 let currentConfig = { ...defaultConfig };
@@ -76,8 +78,16 @@ export async function runProofCycle(telegram, requestedCount = null) {
   }
 
   isCycleRunning = true;
+  const cycleStartMs = Date.now();
   const cfg = loadConfig();
-  const count = requestedCount || cfg.proofsPerCycle || 3;
+  let count;
+  if (requestedCount) {
+    count = requestedCount;
+  } else if (cfg.minProofsPerCycle && cfg.maxProofsPerCycle && cfg.maxProofsPerCycle >= cfg.minProofsPerCycle) {
+    count = Math.floor(Math.random() * (cfg.maxProofsPerCycle - cfg.minProofsPerCycle + 1)) + cfg.minProofsPerCycle;
+  } else {
+    count = cfg.proofsPerCycle || 12;
+  }
 
   console.log(`\n🔍 [AUTOPILOT] Analyzing BSC blockchain for ${count} real USDT payouts...`);
 
@@ -86,13 +96,14 @@ export async function runProofCycle(telegram, requestedCount = null) {
 
     if (!realPayouts || realPayouts.length === 0) {
       console.log('⚠️ [AUTOPILOT] No matching USDT payouts found in the last few blocks, will retry next cycle.');
-      isCycleRunning = false;
       return { success: false, count: 0 };
     }
 
     console.log(`✅ [AUTOPILOT] Found ${realPayouts.length} verified on-chain payouts! Broadcasting to ${config.channelUsername}...`);
 
+    const cycleWindowMs = Math.max(1, cfg.intervalMinutes || 1) * 60 * 1000 - 10000; // finish ~10s before next minute
     let postedCount = 0;
+
     for (let i = 0; i < realPayouts.length; i++) {
       const payout = realPayouts[i];
       const remainingFund = deductFund(payout.amount);
@@ -100,7 +111,7 @@ export async function runProofCycle(telegram, requestedCount = null) {
       const amountStr = formatProofAmount(payout.amount);
       const messageText = formatChannelProofPost(payout);
 
-      try {
+      const sendThisPhoto = async () => {
         const { dateStr, timeStr } = getFormattedDateTime();
         const photoBuffer = await generateProofImage({
           amount: amountStr,
@@ -117,14 +128,34 @@ export async function runProofCycle(telegram, requestedCount = null) {
             reply_markup: getChannelProofButtons(payout.txHash)
           }
         );
+      };
+
+      try {
+        try {
+          await sendThisPhoto();
+        } catch (firstErr) {
+          const retryMatch = String(firstErr.message || '').match(/retry after (\d+)/i);
+          if (retryMatch) {
+            const waitSec = parseInt(retryMatch[1], 10) + 1;
+            console.warn(`⏳ Telegram rate limit hit, waiting ${waitSec}s before retrying...`);
+            await new Promise(res => setTimeout(res, waitSec * 1000));
+            await sendThisPhoto();
+          } else {
+            throw firstErr;
+          }
+        }
 
         postedCount++;
         recordStats(payout.amount, 'USDT');
         console.log(`📢 [${i + 1}/${realPayouts.length}] Posted photo proof: ${amountStr} USDT (Tx: ${payout.txHash.slice(0, 10)}...)`);
 
-        // Wait 25 seconds between posts for even spacing (2 posts per minute)
-        if (i < realPayouts.length - 1) {
-          await new Promise(res => setTimeout(res, 25000));
+        // Space remaining posts evenly so all 10-15 proofs finish within ~50s before next cycle
+        const remainingGaps = realPayouts.length - 1 - i;
+        if (remainingGaps > 0) {
+          const elapsed = Date.now() - cycleStartMs;
+          const remainingBudget = Math.max(0, cycleWindowMs - elapsed);
+          const delayMs = Math.min(25000, Math.max(1500, Math.floor(remainingBudget / remainingGaps)));
+          await new Promise(res => setTimeout(res, delayMs));
         }
       } catch (postErr) {
         console.error(`❌ Failed to post proof ${i + 1} to channel:`, postErr.message);
