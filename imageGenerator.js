@@ -180,13 +180,18 @@ export async function generateProofImage({ amount, dateStr, timeStr }) {
   const textOverlayPng = resvg.render().asPng();
   const patches = await getCleanPatches();
 
-  return sharp(getTemplateBuffer())
+  const compositedBuffer = await sharp(getTemplateBuffer())
     .composite([
       { input: patches.amtPatch, left: 524, top: 296 },
       { input: patches.datePatch, left: 724, top: 388 },
       { input: patches.timePatch, left: 724, top: 432 },
       { input: textOverlayPng, left: 0, top: 0 }
     ])
-    .jpeg({ quality: 92 })
+    .png()
+    .toBuffer();
+
+  return sharp(compositedBuffer)
+    .resize(800, 446)
+    .jpeg({ quality: 76, mozjpeg: true })
     .toBuffer();
 }

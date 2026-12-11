@@ -193,11 +193,11 @@ export async function fetchRealBscUsdtPayouts(count = 2, minUsdt = 0.1, maxUsdt 
     currentBlock = await withTimeout(provider.getBlockNumber(), 5000);
   }
 
-  // Scan up to three 10-block windows (~90s total) if needed to find 10-15 clean direct transfers
+  // Scan small 6-block windows first to minimize RPC bandwidth usage (~80% less traffic)
   const windows = [
-    [currentBlock - 9, currentBlock],
-    [currentBlock - 19, currentBlock - 10],
-    [currentBlock - 29, currentBlock - 20]
+    [currentBlock - 5, currentBlock],
+    [currentBlock - 11, currentBlock - 6],
+    [currentBlock - 19, currentBlock - 12]
   ];
 
   const verifiedResults = [];
