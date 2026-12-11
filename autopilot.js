@@ -15,9 +15,7 @@ const STATS_FILE = path.join(__dirname, 'stats.json');
 const defaultConfig = {
   enabled: true,         // Auto-post enabled by default
   intervalMinutes: 1,    // Post cycle interval in minutes
-  proofsPerCycle: 12,    // Default target proofs per minute
-  minProofsPerCycle: 10, // Minimum proofs per minute
-  maxProofsPerCycle: 15, // Maximum proofs per minute
+  proofsPerCycle: 3,     // 3 real proofs per minute
   minAmount: 0.1,        // Minimum USDT amount (never below 0.1$)
   maxAmount: 20.0        // Maximum USDT amount (up to 20.0$)
 };

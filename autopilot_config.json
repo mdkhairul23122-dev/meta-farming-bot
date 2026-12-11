@@ -1,9 +1,7 @@
 {
   "enabled": true,
   "intervalMinutes": 1,
-  "proofsPerCycle": 12,
-  "minProofsPerCycle": 10,
-  "maxProofsPerCycle": 15,
+  "proofsPerCycle": 3,
   "minAmount": 0.1,
   "maxAmount": 20
 }
